@@ -40,8 +40,6 @@ def login():
         tap(fields[i])
         adb('shell', 'input', 'text', value)
         time.sleep(.5)
-        if 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
-            adb('shell', 'input', 'keyevent', 'BACK')
     tap(find('Sign in'))
 
 

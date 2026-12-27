@@ -8,7 +8,31 @@ import java.util.UUID
 import okhttp3.Request
 import org.json.JSONArray
 
-fun Entry.json() = JSONArray(listOf(kind.name, id, title, sub, art, liked))
+fun Entry.json() =
+    JSONArray(
+        listOf(
+            kind.name,
+            id,
+            title,
+            sub,
+            art,
+            liked,
+            artistId,
+            albumId,
+            album,
+            release,
+            added,
+            played,
+            plays,
+            sourceId,
+            sourceTitle,
+            sourceArt,
+            genres,
+            bpm,
+            rating,
+            automatic,
+        )
+    )
 
 fun JSONArray.track() =
     Entry(
@@ -18,6 +42,20 @@ fun JSONArray.track() =
         getString(3),
         getString(4),
         getBoolean(5),
+        optString(6),
+        optString(7),
+        optString(8),
+        optString(9),
+        optString(10),
+        optString(11),
+        optInt(12),
+        optString(13),
+        optString(14),
+        optString(15),
+        optString(16),
+        optInt(17),
+        optInt(18),
+        optBoolean(19),
     )
 
 fun List<Entry>.encode() = JSONArray(map { it.json() }).toString()
@@ -101,7 +139,11 @@ class Store(val context: Context, val scope: String) {
                             .setInputData(workDataOf("scope" to scope, "id" to it.id))
                             .setConstraints(
                                 Constraints.Builder()
-                                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                                    .setRequiredNetworkType(
+                                        if (prefs.getBoolean("unmetered", false))
+                                            NetworkType.UNMETERED
+                                        else NetworkType.CONNECTED
+                                    )
                                     .build()
                             )
                             .addTag(scope)

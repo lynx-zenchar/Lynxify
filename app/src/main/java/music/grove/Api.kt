@@ -73,6 +73,20 @@ fun JSONObject.entries(kind: Kind, key: String = kind.name.lowercase()) =
             },
             it.optString("coverArt"),
             it.has("starred"),
+            it.optString("artistId").ifBlank {
+                it.optJSONArray("artists")?.optJSONObject(0)?.optString("id").orEmpty()
+            },
+            it.optString("albumId"),
+            it.optString("album"),
+            it.releaseDate(),
+            it.optString("created"),
+            it.optString("played"),
+            it.optInt("playCount"),
+            genres =
+                (it.rows("genres").map { g -> g.optString("name") } + it.optString("genre"))
+                    .joinToString(";"),
+            bpm = it.optInt("bpm"),
+            rating = it.optInt("userRating"),
         )
     }
 
@@ -103,13 +117,18 @@ class Api(
     fun artists() =
         call("getArtists").getJSONObject("artists").rows("index").flatMap { it.entries(Artist) }
 
-    fun search(q: String, offset: Int = 0, songsOnly: Boolean = false): List<Entry> {
+    fun search(
+        q: String,
+        offset: Int = 0,
+        songsOnly: Boolean = false,
+        limit: Int = 80,
+    ): List<Entry> {
         val count = if (songsOnly) "0" else "80"
         val result =
             call(
                     "search3",
                     "query" to q,
-                    "songCount" to "80",
+                    "songCount" to limit.toString(),
                     "artistCount" to count,
                     "albumCount" to count,
                     "songOffset" to "$offset",
@@ -130,7 +149,7 @@ class Api(
     fun detail(e: Entry) =
         call("get" + e.kind.name, "id" to e.id).getJSONObject(e.kind.name.lowercase()).run {
             when (e.kind) {
-                Artist -> entries(Album)
+                Artist -> entries(Album).ordered("Oldest release")
                 Playlist -> entries(Song, "entry")
                 else -> entries(Song)
             }

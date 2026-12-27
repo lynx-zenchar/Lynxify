@@ -240,7 +240,19 @@ fun Shortcut(api: Api, entry: Entry?, name: String, modifier: Modifier, click: (
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (favorite) Filled.Favorite else Filled.LibraryMusic, null)
+                    Icon(
+                        when (name) {
+                            "Favorites" -> Filled.Favorite
+                            "Search" -> Filled.Search
+                            "Albums" -> Filled.Album
+                            "Artists" -> Filled.Person
+                            "Downloads" -> Filled.Download
+                            "History" -> Filled.History
+                            "Songs" -> Filled.MusicNote
+                            else -> Filled.LibraryMusic
+                        },
+                        null,
+                    )
                 }
             Spacer(Modifier.width(9.dp))
             Text(
@@ -346,6 +358,63 @@ fun BrowseTiles(select: (String) -> Unit) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistLink(e: Entry, size: Int = 14, click: () -> Unit) {
+    Box(
+        Modifier.clickable(onClickLabel = "Open artist", onClick = click).padding(vertical = 5.dp)
+    ) {
+        Label(e.sub, Grey, size)
+    }
+}
+
+@Composable
+fun ChoiceStrip(names: List<String>, value: String, choose: (String) -> Unit) {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(value) {
+        val i = names.indexOf(value)
+        if (i >= 0 && state.layoutInfo.visibleItemsInfo.none { it.index == i })
+            state.scrollToItem(i)
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+        state = state,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(names.size) { i ->
+            val selected = value == names[i]
+            LynxifyButton(
+                { choose(names[i]) },
+                fill = if (selected) Green else CardColor,
+                ink = if (selected) Black else Color.White,
+                padding = PaddingValues(15.dp, 9.dp),
+            ) {
+                Text(names[i], fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun SortMenu(value: String, onChange: (String) -> Unit) {
+    var showing by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ showing = true }) {
+            Icon(Filled.SwapVert, null)
+            Text("Sort · $value")
+        }
+        DropdownMenu(showing, { showing = false }) {
+            sortModes.forEach { mode ->
+                DropdownMenuItem(
+                    { Text(mode) },
+                    onClick = {
+                        showing = false
+                        onChange(mode)
+                    },
+                )
             }
         }
     }

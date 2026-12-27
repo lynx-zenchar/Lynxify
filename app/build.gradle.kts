@@ -2,14 +2,22 @@ plugins {
     id("com.android.application") version "9.3.1"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
 }
+if (providers.gradleProperty("isolatedPreview").isPresent) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/isolated"))
+}
 android {
     namespace = "music.grove"
     compileSdk = 36
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 7
+        versionName = "0.5"
+        manifestPlaceholders["appLabel"] = "Lynxify"
+        if (providers.gradleProperty("isolatedPreview").isPresent) {
+            applicationId = "music.grove.preview"
+            manifestPlaceholders["appLabel"] = "Lynxify Preview"
+        }
     }
     buildFeatures { compose = true }
 }

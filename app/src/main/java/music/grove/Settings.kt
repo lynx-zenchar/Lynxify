@@ -12,7 +12,7 @@ import androidx.media3.common.Player
 import kotlinx.coroutines.*
 
 @Composable
-fun Settings(api: Api, p: Player, switch: (Account?) -> Unit, close: () -> Unit) {
+fun Settings(section: String, api: Api, p: Player, switch: (Account?) -> Unit, close: () -> Unit) {
     val store = api.store!!
     val prefs = store.prefs
     var fade by remember { mutableIntStateOf(prefs.getInt("fade", 0)) }
@@ -32,46 +32,152 @@ fun Settings(api: Api, p: Player, switch: (Account?) -> Unit, close: () -> Unit)
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Label("Playback", size = 24)
-            Label("Crossfade")
-            Choices(listOf(0, 2, 4, 6, 8), fade, { if (it == 0) "Off" else "${it}s" }) {
-                fade = it
-                prefs.edit().putInt("fade", it).apply()
+            Label(section, size = 24)
+            when (section) {
+                "Autoplay & Discovery" -> {
+                    for ((key, title) in
+                        listOf(
+                            "continuous" to "Continue when the queue ends",
+                            "artistGap" to "Space artists by 3 tracks",
+                            "albumGap" to "Space albums by 5 tracks",
+                            "learn" to "Learn from skips",
+                            "boost" to "Favor likes and ratings",
+                            "offlinePicks" to "Use downloads offline",
+                        )) {
+                        var on by remember(key) { mutableStateOf(prefs.getBoolean(key, true)) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, Modifier.weight(1f))
+                            Switch(
+                                on,
+                                {
+                                    on = it
+                                    prefs
+                                        .edit()
+                                        .putBoolean(key, it)
+                                        .putLong("refresh", System.nanoTime())
+                                        .apply()
+                                },
+                            )
+                        }
+                    }
+                    var level by remember { mutableIntStateOf(prefs.getInt("explore", 15)) }
+                    Text("Discovery · $level%")
+                    Slider(
+                        level.toFloat(),
+                        { level = it.toInt() },
+                        valueRange = 0f..100f,
+                        onValueChangeFinished = {
+                            prefs
+                                .edit()
+                                .putInt("explore", level)
+                                .putLong("refresh", System.nanoTime())
+                                .apply()
+                        },
+                    )
+                    Text("Turn off repeat and shuffle for continuous play.", color = Grey)
+                    TextButton({
+                        val edit = prefs.edit()
+                        prefs.all.keys
+                            .filter { it.startsWith("taste.") }
+                            .forEach { edit.remove(it) }
+                        edit.remove("omit").putLong("refresh", System.nanoTime()).apply()
+                        status = "Recommendation feedback cleared"
+                    }) {
+                        Text("Reset recommendation history")
+                    }
+                    if (status.isNotEmpty()) Text(status)
+                }
+                "Equalizer" -> EqualizerPanel(store)
+                "Android Auto" -> {
+                    var local by remember { mutableStateOf(prefs.getBoolean("autoLocal", false)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Show downloads only", Modifier.weight(1f))
+                        Switch(
+                            local,
+                            {
+                                local = it
+                                prefs.edit().putBoolean("autoLocal", it).apply()
+                            },
+                        )
+                    }
+                    Text("Reconnect Android Auto to refresh the browse menu.", color = Grey)
+                }
+                "About Lynxify" -> {
+                    Text(
+                        "Lynxify " +
+                            store.context.packageManager
+                                .getPackageInfo(store.context.packageName, 0)
+                                .versionName
+                    )
+                    Text("Connected to " + api.account.server, color = Grey)
+                }
+                "Playback" -> {
+                    Label("Crossfade")
+                    Choices(listOf(0, 2, 4, 6, 8), fade, { if (it == 0) "Off" else "${it}s" }) {
+                        fade = it
+                        prefs.edit().putInt("fade", it).apply()
+                    }
+                    Text(
+                        "Applies in play order. Shuffle and repeat-one skip the fade.",
+                        color = Grey,
+                    )
+                    Label("Stream limit · kbps")
+                    Choices(
+                        listOf(0, 96, 128, 192, 320),
+                        rate,
+                        { if (it == 0) "Server" else "$it" },
+                    ) {
+                        rate = it
+                        prefs.edit().putInt("rate", it).apply()
+                    }
+                    Text(
+                        "Applies to newly queued streams if the server supports transcoding.",
+                        color = Grey,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Label("Report plays to Navidrome") }
+                        Switch(
+                            report,
+                            {
+                                report = it
+                                prefs.edit().putBoolean("report", it).apply()
+                            },
+                        )
+                    }
+                }
+                "Sync & servers" -> {
+                    TextButton({
+                        jobs.launch {
+                            status = "Syncing catalog…"
+                            status =
+                                try {
+                                    withContext(Dispatchers.IO) { api.syncLibrary() }
+                                    "Catalog synced"
+                                } catch (e: Exception) {
+                                    "Sync failed"
+                                }
+                        }
+                    }) {
+                        Text("Sync catalog")
+                    }
+                    Label("Shared server queue", size = 20)
+                    Text(
+                        "Manual sync replaces the destination queue, including edits from other devices.",
+                        color = Grey,
+                    )
+                    Row {
+                        TextButton({ confirm = "Upload" }) { Text("Upload queue") }
+                        TextButton({ confirm = "Restore" }) { Text("Restore queue") }
+                    }
+                    if (status.isNotEmpty()) Text(status)
+                    Label("Accounts", size = 20)
+                    Text(api.account.label(), color = Grey)
+                    accounts.forEach { a ->
+                        TextButton({ switch(a) }) { Text("Switch to " + a.label()) }
+                    }
+                    TextButton({ switch(null) }) { Text("Add account") }
+                }
             }
-            Text("Applies in play order. Shuffle and repeat-one skip the fade.", color = Grey)
-            Label("Stream limit · kbps")
-            Choices(listOf(0, 96, 128, 192, 320), rate, { if (it == 0) "Server" else "$it" }) {
-                rate = it
-                prefs.edit().putInt("rate", it).apply()
-            }
-            Text(
-                "Applies to newly queued streams if the server supports transcoding.",
-                color = Grey,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Label("Report plays to Navidrome") }
-                Switch(
-                    report,
-                    {
-                        report = it
-                        prefs.edit().putBoolean("report", it).apply()
-                    },
-                )
-            }
-            Label("Shared server queue", size = 20)
-            Text(
-                "Manual sync replaces the destination queue, including edits from other devices.",
-                color = Grey,
-            )
-            Row {
-                TextButton({ confirm = "Upload" }) { Text("Upload queue") }
-                TextButton({ confirm = "Restore" }) { Text("Restore queue") }
-            }
-            if (status.isNotEmpty()) Text(status)
-            Label("Accounts", size = 20)
-            Text(api.account.label(), color = Grey)
-            accounts.forEach { a -> TextButton({ switch(a) }) { Text("Switch to " + a.label()) } }
-            TextButton({ switch(null) }) { Text("Add account") }
         }
     }
     if (confirm != "")
@@ -92,7 +198,7 @@ fun Settings(api: Api, p: Player, switch: (Account?) -> Unit, close: () -> Unit)
                         status = "Syncing…"
                         try {
                             if (upload) {
-                                val rows = List(p.mediaItemCount) { p.getMediaItemAt(it).entry() }
+                                val rows = List(p.tailStart()) { p.getMediaItemAt(it).entry() }
                                 val index = p.currentMediaItemIndex
                                 val ms = p.currentPosition
                                 if (rows.isEmpty()) {

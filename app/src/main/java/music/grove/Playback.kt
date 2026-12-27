@@ -35,6 +35,7 @@ fun Entry.media(api: Api) =
                 .setArtist(sub)
                 .setExtras(
                     android.os.Bundle().apply {
+                        putString("track", json().toString())
                         putString("art", art)
                         putBoolean("liked", liked)
                     }
@@ -45,14 +46,15 @@ fun Entry.media(api: Api) =
 
 fun MediaItem.entry() =
     with(mediaMetadata) {
-        Entry(
-            Kind.Song,
-            mediaId,
-            title.toString(),
-            artist.toString(),
-            extras?.getString("art").orEmpty(),
-            extras?.getBoolean("liked") == true,
-        )
+        extras?.getString("track")?.let { org.json.JSONArray(it).track() }
+            ?: Entry(
+                Kind.Song,
+                mediaId,
+                title.toString(),
+                artist.toString(),
+                extras?.getString("art").orEmpty(),
+                extras?.getBoolean("liked") == true,
+            )
     }
 
 class Playback : MediaLibraryService(), Player.Listener {
@@ -65,11 +67,15 @@ class Playback : MediaLibraryService(), Player.Listener {
     private val car by lazy { Car(this) }
     private val vault by lazy { Vault(this) }
     @Volatile private var active: Api? = null
+    private var effects: AudioDsp? = null
+    private var secondary: AudioDsp? = null
     private var other: ExoPlayer? = null
     private var fading = false
     private var fadeLength = 0L
     private var listened = 0L
     private var recorded = false
+    private var loggedOrigin = false
+    private var radio: Autoplay? = null
     private var switching = false
     private val accounts =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -120,7 +126,15 @@ class Playback : MediaLibraryService(), Player.Listener {
             while (isActive) {
                 delay(100)
                 val now = android.os.SystemClock.elapsedRealtime()
+                if (!fading) radio?.update(player, jobs, now)
                 if (player.isPlaying) {
+                    if (!loggedOrigin) {
+                        val song = player.currentMediaItem?.entry()
+                        if (song != null) {
+                            active?.store?.recordOrigins(song)
+                            loggedOrigin = true
+                        }
+                    }
                     listened += (now - last).coerceAtMost(250)
                     if (
                         !recorded &&
@@ -147,7 +161,11 @@ class Playback : MediaLibraryService(), Player.Listener {
         jobs.launch(Dispatchers.IO) {
             runCatching {
                 val store = api.store!!
-                store.put("History", e.id, e.json().toString())
+                store.prefs
+                    .edit()
+                    .putInt("plays." + e.id, store.prefs.getInt("plays." + e.id, 0) + 1)
+                    .apply()
+                store.put("History", e.id, e.copy(automatic = false).json().toString())
                 if (store.prefs.getBoolean("report", false))
                     api.call("scrobble", "id" to e.id, "submission" to "true")
             }
@@ -159,13 +177,18 @@ class Playback : MediaLibraryService(), Player.Listener {
         if (active?.account?.scope == a?.scope) return
         save(true)
         switching = true
+        radio?.close()
+        radio = null
         cancelOverlap()
         player.pause()
         player.stop()
         player.clearMediaItems()
+        effects?.close()
+        effects = null
         active = a?.let { Api(it, store = Store(this, it.scope)) }
         active?.let { api ->
             val prefs = api.store!!.prefs
+            effects = AudioDsp(player, prefs).also { it.primary(true) }
             val rows =
                 runCatching { decode(prefs.getString("queue", "[]")!!) }.getOrDefault(emptyList())
             if (rows.isNotEmpty()) {
@@ -178,6 +201,7 @@ class Playback : MediaLibraryService(), Player.Listener {
             }
         }
         switching = false
+        radio = active?.let { Autoplay(it).also { r -> r.transition(player, 0) } }
     }
 
     private fun save(full: Boolean) {
@@ -197,8 +221,10 @@ class Playback : MediaLibraryService(), Player.Listener {
     override fun onEvents(p: Player, events: Player.Events) {
         if (p !== player || switching) return
         if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+            radio?.transition(p, listened)
             listened = 0
             recorded = false
+            loggedOrigin = false
         }
         if (
             events.containsAny(
@@ -214,17 +240,19 @@ class Playback : MediaLibraryService(), Player.Listener {
     }
 
     private fun cancelOverlap() {
+        secondary?.close()
+        secondary = null
         other?.release()
         other = null
-        if (fading) player.volume = 1f
+        if (fading) effects?.volume(1f)
         fading = false
     }
 
     private fun fade() {
         if (fading) {
             val fraction = fadeFraction(player.currentPosition, fadeLength)
-            player.volume = fraction
-            other?.volume = 1f - fraction
+            effects?.volume(fraction)
+            secondary?.volume(1f - fraction)
             if (fraction >= 1f || other?.isPlaying != true) cancelOverlap()
             return
         }
@@ -245,7 +273,7 @@ class Playback : MediaLibraryService(), Player.Listener {
         val next =
             other
                 ?: buildPlayer(false).also { preload ->
-                    preload.volume = 0f
+                    secondary = AudioDsp(preload, active!!.store!!.prefs).also { it.volume(0f) }
                     preload.repeatMode = player.repeatMode
                     preload.setMediaItems(
                         List(player.mediaItemCount) { player.getMediaItemAt(it) },
@@ -262,12 +290,19 @@ class Playback : MediaLibraryService(), Player.Listener {
         old.setPauseAtEndOfMediaItems(true)
         old.setAudioAttributes(AudioAttributes.DEFAULT, false)
         next.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        val oldDsp = effects
+        oldDsp?.primary(false)
+        effects = secondary
+        effects?.primary(true)
+        secondary = oldDsp
         player = next
         other = old
         fading = true
         fadeLength = left
+        radio?.transition(next, listened)
         listened = 0
         recorded = false
+        loggedOrigin = false
         session.setPlayer(next)
         next.play()
         next.addListener(this)
@@ -289,6 +324,7 @@ class Playback : MediaLibraryService(), Player.Listener {
         jobs.cancel()
         car.executor.shutdownNow()
         cancelOverlap()
+        effects?.close()
         player.release()
         session.release()
         cache.release()

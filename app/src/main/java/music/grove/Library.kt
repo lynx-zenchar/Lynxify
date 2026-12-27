@@ -1,12 +1,10 @@
-@file:OptIn(
-    androidx.compose.material3.ExperimentalMaterial3Api::class,
-    androidx.compose.animation.ExperimentalSharedTransitionApi::class,
-)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package music.grove
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -19,8 +17,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -71,7 +71,10 @@ fun Label(s: String, color: Color = Color.White, size: Int = 16) {
 @Composable
 fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit) {
     val store = api.store!!
-    var settings by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf("") }
+    var drawer by remember { mutableStateOf(false) }
+    var avatarRevision by remember { mutableIntStateOf(0) }
+    val push by animateFloatAsState(if (drawer) 1f else 0f, label = "Account panel")
     var editPlaylist by remember { mutableStateOf("") }
     var nameEdit by remember { mutableStateOf("") }
     var storage by remember { mutableStateOf("") }
@@ -79,9 +82,12 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
     val tabs = listOf("Home", "Search", "Library")
     val icons = listOf(Filled.Home, Filled.Search, Filled.LibraryMusic)
     val filters =
-        listOf("Albums", "Downloads", "History", "Artists", "Songs", "Favorites", "Playlists")
+        listOf("Albums", "Artists", "Songs", "Favorites", "Playlists", "Downloads", "History")
     var filter by remember { mutableStateOf(filters.first()) }
     var query by remember { mutableStateOf("") }
+    var libraryQuery by remember(filter) { mutableStateOf("") }
+    var sort by remember(filter) { mutableStateOf("Default") }
+    var category by remember(query.isBlank()) { mutableStateOf("All") }
     var path by remember { mutableStateOf(listOf<Entry>()) }
     val page = path.lastOrNull()
     var rows by remember { mutableStateOf(listOf<Entry>()) }
@@ -90,7 +96,7 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     var offset by remember { mutableIntStateOf(0) }
-    var more by remember { mutableStateOf(false) }
+
     var expanded by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Entry?>(null) }
     var add by remember { mutableStateOf<Entry?>(null) }
@@ -148,29 +154,94 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
         }
     }
     fun play(songs: List<Entry>, index: Int) {
-        p.setMediaItems(songs.map { it.media(api) }, index, 0L)
+        p.setMediaItems(
+            songs.map { it.copy(automatic = false).inPlaylist(page).media(api) },
+            index,
+            0L,
+        )
         p.prepare()
         p.play()
     }
-    fun open(e: Entry) {
+    fun open(e: Entry, visible: List<Entry> = rows) {
         if (e.kind == Song) {
-            val tracks = rows.filter { it.kind == Song }
+            val tracks = if (page == null) listOf(e) else visible.filter { it.kind == Song }
             play(tracks, tracks.indexOfFirst { it === e }.coerceAtLeast(0))
         } else {
             path = path + e
             offset = 0
         }
     }
-    val home = page == null && tab == 0
-    LaunchedEffect(tab, filter, query, page, revision, offset) {
-        val start = offset
-        if (start == 0) {
-            rows = emptyList()
-            shelves = emptyList()
+    fun goArtist(e: Entry) {
+        scope.launch {
+            val target =
+                runCatching { withContext(Dispatchers.IO) { api.artistFor(e) } }.getOrNull()
+            if (target != null) {
+                expanded = false
+                open(target)
+            } else toast("Artist not found in this library")
         }
+    }
+    val global = tab == 1 && page == null
+    val inLibrary = tab == 2 && page == null
+    val home = page == null && tab == 0
+    val indexed = global && query.isNotBlank()
+    var index by remember(revision) { mutableStateOf<Map<String, List<Entry>>>(emptyMap()) }
+    var indexing by remember { mutableStateOf(false) }
+    LaunchedEffect(indexed, revision) {
+        if (!indexed) return@LaunchedEffect
+        delay(350)
+        indexing = true
+        try {
+            for (section in listOf("Artists", "Playlists", "Downloads", "Songs", "Albums")) {
+                if (section in index) continue
+                try {
+                    index = index + (section to api.catalog(section))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    continue
+                }
+            }
+        } finally {
+            indexing = false
+        }
+    }
+    var remote by remember { mutableStateOf(emptyList<Entry>()) }
+    var results by remember { mutableStateOf(emptyList<Entry>()) }
+    LaunchedEffect(global, query, category, libraryQuery, sort, rows, remote, index, filter, page) {
+        results =
+            when {
+                global && query.isNotBlank() ->
+                    withContext(Dispatchers.Default) {
+                        delay(100)
+                        val candidates =
+                            (remote + index.values.flatten()).distinctBy { it.kind to it.id }
+                        candidates
+                            .filter { category == "All" || it.kind.name + "s" == category }
+                            .ranked(query) { ensureActive() }
+                    }
+                inLibrary ->
+                    withContext(Dispatchers.Default) {
+                        if (libraryQuery.isNotBlank()) delay(90)
+                        store
+                            .withStats(rows.ranked(libraryQuery, false) { ensureActive() }, sort)
+                            .ordered(sort)
+                    }
+                else -> rows
+            }
+    }
+    var top by remember(page) { mutableStateOf(emptyList<Entry>()) }
+    var showTen by remember(page) { mutableStateOf(false) }
+    LaunchedEffect(page, revision) { if (page?.kind == Artist) top = api.topSongs(page) }
+    LaunchedEffect(tab, filter, query, page, revision) {
+        rows = emptyList()
+        remote = emptyList()
+        shelves = emptyList()
+        results = emptyList()
+        offset = 0
         busy = true
         failed = false
-        more = false
+
         try {
             if (home) {
                 for ((type, label) in
@@ -186,39 +257,28 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
                         }
                     if (items.isNotEmpty()) shelves = shelves + (label to items)
                 }
-            } else {
-                if (tab == 1 && page == null) delay(300)
-                val result =
+            } else if (page != null) {
+                rows =
                     withContext(Dispatchers.IO) {
-                        when {
-                            page != null ->
-                                store.cached(page.kind.name + ":" + page.id) { api.detail(page) }
-                            tab == 1 ->
-                                if (query.isBlank()) emptyList()
-                                else
-                                    try {
-                                        api.search(query.trim(), start)
-                                    } catch (ex: java.io.IOException) {
-                                        store.localSearch(query, start)
-                                    }
-                            filter == "Downloads" || filter == "History" -> store.entries(filter)
-                            else ->
-                                store.cached("$filter:$start") {
-                                    when (filter) {
-                                        "Artists" -> api.artists()
-                                        "Albums" -> api.albums("alphabeticalByName", start)
-                                        "Songs" -> api.search("", start, true)
-                                        "Favorites" -> api.favorites()
-                                        else -> api.playlists()
-                                    }
-                                }
-                        }
+                        val data = store.cached(page.kind.name + ":" + page.id) { api.detail(page) }
+                        if (page.kind == Artist) data.ordered("Oldest release") else data
                     }
-                more =
-                    page == null &&
-                        (tab == 1 || filter in listOf("Albums", "Songs")) &&
-                        result.size >= 80
-                rows = if (start == 0) result else rows + result
+            } else if (global) {
+                if (query.isNotBlank()) {
+                    delay(230)
+                    remote =
+                        withContext(Dispatchers.IO) {
+                            try {
+                                api.search(query.key())
+                            } catch (ex: java.io.IOException) {
+                                store.localSearch(query, start = 0)
+                            }
+                        }
+                }
+            } else {
+                rows =
+                    api.catalog(filter) { first -> withContext(Dispatchers.Main) { rows = first } }
+                index = index + (filter to rows)
             }
         } catch (e: CancellationException) {
             throw e
@@ -228,14 +288,36 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
             busy = false
         }
     }
-    LaunchedEffect(tab, page, filter, query) { list.scrollToItem(0) }
+    LaunchedEffect(tab, page, filter, query, category, sort, libraryQuery) {
+        offset = 0
+        list.scrollToItem(0)
+    }
     BackHandler(!expanded && (page != null || tab != 0)) {
         if (page != null) path = path.dropLast(1) else tab = 0
         offset = 0
     }
+    var plays by remember { mutableStateOf(emptyList<Entry>()) }
+    DisposableEffect(store) {
+        fun update() {
+            plays = decode(store.prefs.getString("origins", "[]")!!)
+        }
+        val listener =
+            android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == "origins") update()
+            }
+        update()
+        store.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { store.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val quick =
-        shelves.firstOrNull { it.first == "Recently played" }?.second
-            ?: shelves.firstOrNull()?.second.orEmpty()
+        remember(plays, shelves) {
+            shortcuts(
+                plays,
+                shelves.firstOrNull { it.first == "Recently played" }?.second.orEmpty(),
+                shelves.firstOrNull { it.first == "Heavy rotation" }?.second.orEmpty(),
+                shelves.flatMap { it.second },
+            )
+        }
     val downloads = page == null && tab == 2 && filter == "Downloads"
     LaunchedEffect(downloads) {
         if (downloads)
@@ -266,331 +348,436 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
     }
     val header = coverColor(api, page ?: quick.firstOrNull())
     val mini = coverColor(api, now)
-    SharedTransitionLayout(Modifier.fillMaxSize()) {
-        val transitions = this
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbar) },
-            contentWindowInsets = WindowInsets(0),
-            bottomBar = {
-                Column {
-                    if (now != null) {
-                        Column(
-                            Modifier.padding(horizontal = 8.dp)
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(mini)
-                                .clickable { expanded = true }
-                        ) {
-                            Row(
-                                Modifier.padding(
-                                    start = 8.dp,
-                                    end = 4.dp,
-                                    top = 4.dp,
-                                    bottom = 3.dp,
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.size(42.dp)) {
-                                    androidx.compose.animation.AnimatedVisibility(!expanded) {
-                                        val visible = this
-                                        with(transitions) {
-                                            Art(
-                                                api,
-                                                now,
-                                                Modifier.sharedElement(
-                                                        rememberSharedContentState(
-                                                            "cover:" + now.id
-                                                        ),
-                                                        visible,
-                                                    )
-                                                    .size(42.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                    Label(now.title, size = 15)
-                                    Label(now.sub, Color.White.copy(.77f), 13)
-                                }
-                                Favorite(liked(now)) { toggle(now) }
-                                PlayButton(p, changed)
-                                LynxifyIcon({ p.seekToNextMediaItem() }) {
-                                    Icon(Filled.SkipNext, "Next")
-                                }
-                            }
-                            MiniProgress(p, now)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        tabs.forEachIndexed { i, t ->
-                            val c by
-                                animateColorAsState(
-                                    if (i == tab) Color.White else Grey,
-                                    label = "Tab",
-                                )
-                            Column(
-                                Modifier.weight(1f)
-                                    .clickable {
-                                        tab = i
-                                        path = emptyList()
-                                        offset = 0
-                                    }
-                                    .padding(5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Icon(
-                                    icons[i],
-                                    null,
-                                    Modifier.size(if (i == tab) 28.dp else 25.dp),
-                                    tint = c,
-                                )
-                                Label(t, c, 11)
-                            }
-                        }
-                    }
+    var miniBounds by remember { mutableStateOf(Rect.Zero) }
+    Box(Modifier.fillMaxSize()) {
+        BackHandler(drawer) { drawer = false }
+        val drawerWidth =
+            minOf(
+                androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp * .83f,
+                360.dp,
+            )
+        val widthPx = with(LocalDensity.current) { drawerWidth.toPx() }
+        if (drawer || push > 0f)
+            Box(
+                Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer {
+                    translationX = (push - 1) * widthPx * .4f
                 }
-            },
-        ) { pad ->
-            LazyColumn(
-                Modifier.padding(pad)
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(if (page != null || home) header else Black, Black, Black, Black)
-                        )
-                    ),
-                state = list,
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (page != null)
-                            LynxifyIcon({
-                                path = path.dropLast(1)
-                                offset = 0
-                            }) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                            }
-                        if (page == null) {
-                            LynxifyLogo(Modifier.size(35.dp))
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Box(Modifier.weight(1f)) {
-                            Label(
-                                page?.kind?.name
-                                    ?: if (home) "Lynxify"
-                                    else if (tab == 2) "Your Library" else tabs[tab],
-                                size = if (page == null) 26 else 14,
-                            )
-                        }
-                        if (page != null && page.kind != Playlist)
-                            Favorite(liked(page)) { toggle(page) }
-                        if (page == null && tab == 2)
-                            LynxifyIcon({ create = true }) { Icon(Filled.Add, "New playlist") }
-                        if (home)
-                            LynxifyIcon({ settings = true }) { Icon(Filled.Settings, "Settings") }
-                        if (page?.kind == Playlist) {
-                            LynxifyIcon({
-                                nameEdit = page.title
-                                editPlaylist = "Rename"
-                            }) {
-                                Icon(Filled.Edit, "Rename playlist")
-                            }
-                            LynxifyIcon({ editPlaylist = "Delete" }) {
-                                Icon(Filled.Delete, "Delete playlist")
-                            }
-                        }
-                        if (home)
-                            LynxifyIcon({ signOut = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Logout, "Sign out")
-                            }
-                    }
-                }
-                if (page != null)
-                    item {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Art(api, page, Modifier.fillMaxWidth(.64f))
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            page.title,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 27.sp,
-                            lineHeight = 31.sp,
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Label(page.sub, Color.White, 15)
-                                if (rows.firstOrNull()?.kind == Song)
-                                    Label("${rows.size} tracks", Grey, 13)
-                            }
-                            if (rows.firstOrNull()?.kind == Song)
-                                LynxifyIcon({ download(rows) }) {
-                                    Icon(Filled.Download, "Download all")
-                                }
-                            if (rows.firstOrNull()?.kind == Song)
-                                LynxifyButton(
-                                    { play(rows, 0) },
-                                    Modifier.size(56.dp),
-                                    padding = PaddingValues(0.dp),
-                                ) {
-                                    Icon(Filled.PlayArrow, "Play all", Modifier.size(35.dp))
-                                }
-                        }
-                    }
-                if (tab == 1 && page == null)
-                    item {
-                        LynxifyField(
-                            query,
-                            {
-                                query = it
-                                offset = 0
-                            },
-                            "Search",
-                            "Songs, artists or albums",
-                            search = true,
-                        )
-                    }
-                if (tab == 1 && page == null && query.isBlank())
-                    item {
-                        BrowseTiles {
-                            filter = it
+                Profile(api, avatarRevision, { avatarRevision++ }) { destination ->
+                    drawer = false
+                    when (destination) {
+                        "Log out" -> signOut = true
+                        "Downloads",
+                        "Listening history" -> {
+                            path = emptyList()
                             tab = 2
-                            offset = 0
+                            filter = if (destination == "Downloads") "Downloads" else "History"
                         }
-                    }
-                if (tab == 2 && page == null)
-                    item {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            filters.forEach { name ->
-                                val active = filter == name
-                                val color by
-                                    animateColorAsState(
-                                        if (active) Green else CardColor,
-                                        label = "Filter",
-                                    )
-                                LynxifyButton(
-                                    {
-                                        filter = name
-                                        offset = 0
-                                    },
-                                    fill = color,
-                                    ink = if (active) Black else Color.White,
-                                    padding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
-                                ) {
-                                    Text(name, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                }
-                            }
-                        }
-                    }
-                if (home) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Favorites", "Playlists").forEach { f ->
-                                    Shortcut(api, null, f, Modifier.weight(1f)) {
-                                        tab = 2
-                                        filter = f
-                                        offset = 0
-                                    }
-                                }
-                            }
-                            quick.take(4).chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    pair.forEach { e ->
-                                        Shortcut(api, e, e.title, Modifier.weight(1f)) { open(e) }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    items(shelves) { (label, entries) ->
-                        Label(label, size = 22)
-                        LazyRow(
-                            Modifier.padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            items(entries) { e ->
-                                Column(Modifier.width(148.dp).clickable { open(e) }) {
-                                    Art(api, e, Modifier.fillMaxWidth())
-                                    Spacer(Modifier.height(6.dp))
-                                    Label(e.title)
-                                    Label(e.sub, Grey, 14)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (downloads)
-                    item {
-                        Label(storage, Grey, 14)
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            TextButton({
-                                scope.launch {
-                                    download(
-                                        withContext(Dispatchers.IO) { store.entries("pending") }
-                                    )
-                                }
-                            }) {
-                                Text("Retry pending")
-                            }
-                            TextButton({
-                                mutate("Downloads cancelled") { store.cancelPending() }
-                            }) {
-                                Text("Cancel pending")
-                            }
-                            TextButton({
-                                toast("Syncing catalog…")
-                                mutate("Catalog synced") { api.syncLibrary() }
-                            }) {
-                                Text("Sync catalog")
-                            }
-                        }
-                    }
-                items(rows) { e ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { open(e) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Art(api, e, Modifier.size(52.dp))
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            Label(
-                                e.title,
-                                if (e.kind == Song && e.id == now?.id) Green else Color.White,
-                            )
-                            Label("${e.kind} · ${e.sub}", Grey, 13)
-                        }
-                        if (e.kind != Playlist) Favorite(liked(e)) { toggle(e) }
-                        if (e.kind == Song)
-                            LynxifyIcon({ menu = e }) { Icon(Filled.MoreVert, "Track actions") }
-                    }
-                }
-                item {
-                    when {
-                        tab == 1 && page == null && query.isBlank() -> Unit
-                        busy -> CircularProgressIndicator()
-                        failed -> LynxifyButton({ revision++ }) { Text("Couldn't load · Retry") }
-                        more -> LynxifyButton({ offset += 80 }) { Text("Load more") }
-                        rows.isEmpty() && shelves.isEmpty() ->
-                            Text(
-                                if (tab == 1 && query.isBlank()) "Search your library"
-                                else "Nothing here yet",
-                                color = Grey,
-                            )
+                        else -> settings = destination
                     }
                 }
             }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = push * widthPx }) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                contentWindowInsets = WindowInsets(0),
+                bottomBar = {
+                    Column {
+                        if (now != null) {
+                            Column(
+                                Modifier.padding(horizontal = 8.dp)
+                                    .fillMaxWidth()
+                                    .onGloballyPositioned { miniBounds = it.boundsInRoot() }
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(mini)
+                                    .clickable { expanded = true }
+                            ) {
+                                Row(
+                                    Modifier.padding(
+                                        start = 8.dp,
+                                        end = 4.dp,
+                                        top = 4.dp,
+                                        bottom = 3.dp,
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Art(api, now, Modifier.size(42.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Label(now.title, size = 15)
+                                        Label(now.sub, Color.White.copy(.77f), 13)
+                                    }
+                                    Favorite(liked(now)) { toggle(now) }
+                                    PlayButton(p, changed)
+                                    LynxifyIcon({ p.seekToNextMediaItem() }) {
+                                        Icon(Filled.SkipNext, "Next")
+                                    }
+                                }
+                                MiniProgress(p, now)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            tabs.forEachIndexed { i, t ->
+                                val c by
+                                    animateColorAsState(
+                                        if (i == tab) Color.White else Grey,
+                                        label = "Tab",
+                                    )
+                                Column(
+                                    Modifier.weight(1f)
+                                        .clickable {
+                                            tab = i
+                                            path = emptyList()
+                                            offset = 0
+                                        }
+                                        .padding(5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Icon(
+                                        icons[i],
+                                        null,
+                                        Modifier.size(if (i == tab) 28.dp else 25.dp),
+                                        tint = c,
+                                    )
+                                    Label(t, c, 11)
+                                }
+                            }
+                        }
+                    }
+                },
+            ) { pad ->
+                LazyColumn(
+                    Modifier.padding(pad)
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    if (page != null || home) header else Black,
+                                    Black,
+                                    Black,
+                                    Black,
+                                )
+                            )
+                        ),
+                    state = list,
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (page != null)
+                                LynxifyIcon({
+                                    path = path.dropLast(1)
+                                    offset = 0
+                                }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                                }
+                            if (page == null) {
+                                Avatar(api, avatarRevision, 38.dp) { drawer = true }
+                                Spacer(Modifier.width(10.dp))
+                            }
+                            Box(Modifier.weight(1f)) {
+                                Label(
+                                    page?.kind?.name
+                                        ?: if (home) "Lynxify"
+                                        else if (tab == 2) "Your Library" else tabs[tab],
+                                    size = if (page == null) 26 else 14,
+                                )
+                            }
+                            if (page != null && page.kind != Playlist)
+                                Favorite(liked(page)) { toggle(page) }
+                            if (page == null && tab == 2)
+                                LynxifyIcon({ create = true }) { Icon(Filled.Add, "New playlist") }
+
+                            if (page?.kind == Playlist) {
+                                LynxifyIcon({
+                                    nameEdit = page.title
+                                    editPlaylist = "Rename"
+                                }) {
+                                    Icon(Filled.Edit, "Rename playlist")
+                                }
+                                LynxifyIcon({ editPlaylist = "Delete" }) {
+                                    Icon(Filled.Delete, "Delete playlist")
+                                }
+                            }
+                        }
+                    }
+                    if (page != null)
+                        item {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Art(api, page, Modifier.fillMaxWidth(.64f))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                page.title,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 27.sp,
+                                lineHeight = 31.sp,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Label(
+                                        if (page.kind == Album) page.caption()
+                                        else page.sub.ifBlank { "${rows.size} albums" },
+                                        Color.White,
+                                        15,
+                                    )
+                                    if (rows.firstOrNull()?.kind == Song)
+                                        Label("${rows.size} tracks", Grey, 13)
+                                }
+                                if (rows.firstOrNull()?.kind == Song)
+                                    LynxifyIcon({ download(rows) }) {
+                                        Icon(Filled.Download, "Download all")
+                                    }
+                                if (rows.firstOrNull()?.kind == Song)
+                                    LynxifyButton(
+                                        { play(rows, 0) },
+                                        Modifier.size(56.dp),
+                                        padding = PaddingValues(0.dp),
+                                    ) {
+                                        Icon(Filled.PlayArrow, "Play all", Modifier.size(35.dp))
+                                    }
+                            }
+                        }
+                    if (tab == 1 && page == null)
+                        item {
+                            LynxifyField(
+                                query,
+                                {
+                                    query = it
+                                    offset = 0
+                                },
+                                "Search",
+                                "Songs, artists or albums",
+                                search = true,
+                            )
+                        }
+                    if (indexed)
+                        item {
+                            ChoiceStrip(
+                                listOf("All", "Artists", "Songs", "Albums", "Playlists"),
+                                category,
+                            ) {
+                                category = it
+                            }
+                            if (indexing)
+                                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                        }
+                    if (tab == 1 && page == null && query.isBlank())
+                        item {
+                            BrowseTiles {
+                                filter = it
+                                tab = 2
+                                offset = 0
+                            }
+                        }
+                    if (tab == 2 && page == null)
+                        item {
+                            ChoiceStrip(filters, filter) { filter = it }
+                            Spacer(Modifier.height(10.dp))
+                            LynxifyField(
+                                libraryQuery,
+                                { libraryQuery = it },
+                                "Search in $filter",
+                                "Search in $filter",
+                                search = true,
+                            )
+                            SortMenu(sort) { sort = it }
+                        }
+                    if (home) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Favorites", "Playlists").forEach { f ->
+                                        Shortcut(api, null, f, Modifier.weight(1f)) {
+                                            tab = 2
+                                            filter = f
+                                            offset = 0
+                                        }
+                                    }
+                                }
+                                val defaults =
+                                    listOf(
+                                        "Albums",
+                                        "Artists",
+                                        "Songs",
+                                        "Downloads",
+                                        "History",
+                                        "Search",
+                                    )
+                                (0..5).chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        pair.forEach { i ->
+                                            val e = quick.getOrNull(i)
+                                            val name = e?.title ?: defaults[i - quick.size]
+                                            Shortcut(api, e, name, Modifier.weight(1f)) {
+                                                if (e != null) open(e)
+                                                else if (name == "Search") tab = 1
+                                                else {
+                                                    tab = 2
+                                                    filter = name
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        items(shelves) { (label, entries) ->
+                            Label(label, size = 22)
+                            LazyRow(
+                                Modifier.padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(entries) { e ->
+                                    Column(Modifier.width(148.dp).clickable { open(e) }) {
+                                        Art(api, e, Modifier.fillMaxWidth())
+                                        Spacer(Modifier.height(6.dp))
+                                        Label(e.title)
+                                        Label(e.sub, Grey, 14)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (downloads)
+                        item {
+                            var wifi by remember {
+                                mutableStateOf(store.prefs.getBoolean("unmetered", false))
+                            }
+                            Label(storage, Grey, 14)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "New downloads on unmetered networks only",
+                                    Modifier.weight(1f),
+                                )
+                                Switch(
+                                    wifi,
+                                    {
+                                        wifi = it
+                                        store.prefs.edit().putBoolean("unmetered", it).apply()
+                                    },
+                                )
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                TextButton({
+                                    scope.launch {
+                                        download(
+                                            withContext(Dispatchers.IO) { store.entries("pending") }
+                                        )
+                                    }
+                                }) {
+                                    Text("Retry pending")
+                                }
+                                TextButton({
+                                    mutate("Downloads cancelled") { store.cancelPending() }
+                                }) {
+                                    Text("Cancel pending")
+                                }
+                                TextButton({
+                                    toast("Syncing catalog…")
+                                    mutate("Catalog synced") { api.syncLibrary() }
+                                }) {
+                                    Text("Sync catalog")
+                                }
+                            }
+                        }
+                    if (indexed && results.isNotEmpty()) item { Label("Top result", size = 20) }
+                    if (page?.kind == Artist) {
+                        if (top.isNotEmpty()) {
+                            item { Label("Top Songs", size = 21) }
+                            itemsIndexed(top.take(if (showTen) 10 else 5)) { i, e ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { play(top, i) },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Label("${i+1}  ", Grey)
+                                    Art(api, e, Modifier.size(48.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Label(e.title, if (e.id == now?.id) Green else Color.White)
+                                        Label(e.album, Grey, 13)
+                                    }
+                                    Favorite(liked(e)) { toggle(e) }
+                                    LynxifyIcon({ menu = e }) {
+                                        Icon(Filled.MoreVert, "Track actions")
+                                    }
+                                }
+                            }
+                            if (top.size > 5)
+                                item {
+                                    TextButton({ showTen = !showTen }) {
+                                        Text(if (showTen) "Show less" else "Show all ${top.size}")
+                                    }
+                                }
+                        }
+                        item { Label("Discography", size = 21) }
+                    }
+                    val shown = if (page == null) results.take(offset + 80) else results
+                    itemsIndexed(shown) { i, e ->
+                        if (i == 1 && indexed) Label("More results", size = 18)
+                        Row(
+                            Modifier.fillMaxWidth().clickable { open(e, shown) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Art(api, e, Modifier.size(52.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                Label(
+                                    e.title,
+                                    if (e.kind == Song && e.id == now?.id) Green else Color.White,
+                                )
+                                if (e.kind == Song && e.sub.isNotBlank())
+                                    ArtistLink(e) { goArtist(e) }
+                                else Label(e.caption(), Grey, 13)
+                            }
+                            if (e.kind != Playlist) Favorite(liked(e)) { toggle(e) }
+                            if (e.kind == Song)
+                                LynxifyIcon({ menu = e }) { Icon(Filled.MoreVert, "Track actions") }
+                        }
+                    }
+                    item {
+                        when {
+                            tab == 1 && page == null && query.isBlank() -> Unit
+                            busy -> CircularProgressIndicator()
+                            failed && results.isEmpty() ->
+                                LynxifyButton({ revision++ }) { Text("Couldn't load · Retry") }
+                            page == null && results.size > shown.size ->
+                                LynxifyButton({ offset += 80 }) { Text("Load more") }
+                            results.isEmpty() && shelves.isEmpty() && !indexing ->
+                                Text(
+                                    if (
+                                        (global && query.isNotBlank()) ||
+                                            (inLibrary && libraryQuery.isNotBlank())
+                                    )
+                                        "No matches"
+                                    else "Nothing here yet",
+                                    color = Grey,
+                                )
+                        }
+                    }
+                }
+            }
+            if (drawer)
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(.56f)).clickable {
+                        drawer = false
+                    }
+                )
         }
-        if (settings) Settings(api, p, switch) { settings = false }
+        if (settings != "")
+            Settings(
+                settings,
+                api,
+                p,
+                {
+                    settings = ""
+                    switch(it)
+                },
+            ) {
+                settings = ""
+            }
         if (editPlaylist != "" && page != null) {
             val delete = editPlaylist == "Delete"
             AlertDialog(
@@ -703,7 +890,10 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
                     SheetAction(
                         Filled.AddToQueue,
                         {
-                            p.addMediaItem(e.media(api))
+                            p.addMediaItem(
+                                p.tailStart(),
+                                e.copy(automatic = false).inPlaylist(page).media(api),
+                            )
                             if (p.playbackState == Player.STATE_IDLE) p.prepare()
                             menu = null
                             toast("Added to queue")
@@ -796,29 +986,18 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
             )
         }
         LaunchedEffect(now) { if (now == null) expanded = false }
-        androidx.compose.animation.AnimatedVisibility(
-            expanded && now != null,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
-        ) {
-            val visible = this
-            if (now != null)
-                FullPlayer(
-                    p,
-                    changed,
-                    api,
-                    now,
-                    liked(now),
-                    { toggle(now) },
-                    { expanded = false },
-                    with(transitions) {
-                        Modifier.sharedElement(
-                            rememberSharedContentState("cover:" + now.id),
-                            visible,
-                        )
-                    },
-                )
-        }
+        if (now != null && expanded)
+            FullPlayer(
+                p,
+                changed,
+                api,
+                now,
+                liked(now),
+                { toggle(now) },
+                { expanded = false },
+                { goArtist(now) },
+                miniBounds,
+            )
     }
 }
 

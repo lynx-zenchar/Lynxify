@@ -26,13 +26,24 @@ For publication, configure a private release signing key in Android Studio using
 
 Enter the final HTTP or HTTPS server root including any reverse proxy prefix, for example `https://music.example.org/navidrome`. Omit /rest and /app. For HTTP, enter an address such as `http://192.168.1.20:4533` and use your username and password. HTTP traffic is unencrypted. Only use it on a trusted network. HTTPS certificates must be trusted by Android. Redirect-based logins are unsupported.
 
-Use your Navidrome username and password or select the optional API key mode for HTTPS servers. Lynxify stores the account encrypted with Android Keystore. Home has a sign-out action. Signing out removes the active profile, downloads, queue and local history after confirmation. Use Settings to switch accounts without deleting them. Cache files can remain until eviction or clearing the app cache in Android settings.
+Use your Navidrome username and password or select the optional API key mode for HTTPS servers. Lynxify stores the account encrypted with Android Keystore. Log out is in the avatar drawer. Signing out removes the active profile, downloads, queue and local history after confirmation. Use Sync & servers to switch accounts without deleting them. Cache files can remain until eviction or clearing the app cache in Android settings.
 
-## Lynxify 0.3
+## Lynxify 0.5
+
+Open an artist to see Top Songs above Discography. Unplayed tracks stay hidden. Tap **Show all** to see up to ten tracks.
+
+Tap a search result or individual library song to start continuous play. Albums and playlists play through their remaining tracks first. Open **Queue → ∞ Autoplay** to refresh or remove suggestions. Add a song manually to play it first. Turn off shuffle and repeat for autoplay.
+
+Open **Avatar → Autoplay & Discovery** to adjust discovery, spacing, feedback and offline recommendations. Lynxify ranks metadata locally. The initial scan needs a connection to Navidrome unless using downloads. No extra Docker setup is needed.
+
+## Lynxify 0.4
 
 The existing Android application ID `music.grove` and Keystore alias are retained for upgrades from Grove. Install over the existing app with the same signing key. The launcher displays Lynxify.
 
-- Open the gear on Home for crossfade, streaming limits, play reporting, queue transfers and account switching. Server queue transfers are manual. Review the destination before confirming.
+- Tap the top-left avatar to slide the screen aside. Choose a photo or reset it to the server avatar or initials. Playback contains the stream limit, crossfade and play reporting. Sync & servers contains account switching, catalog sync and queue transfers. Review the destination before uploading or restoring a queue.
+- Tap the mini player to open Now Playing. Pull down slowly on the artwork to preview the transition, then release. A short pull springs back. A longer pull or fast downward flick collapses the card. Tap the artist name to see their releases in original release order.
+- Start a track before opening Equalizer. Turn on audio effects, then drag individual bands, use a preset or save your own. Flat resets the bands and gains. Check the sound on your actual headphones at a low volume when increasing gain.
+- Global search ranks exact names and titles first, with category pills and typo matching. Your Library filters within each pill and clears the query when you change category. For complete results allow the initial metadata scan to finish.
 - Open the track menu for an individual download, or use the download arrow on an album or playlist. Library → Downloads shows storage and pending work. Sync catalog saves metadata separately from audio. Downloads need server permission and can use mobile data.
 - The playlist header has rename and delete controls. Use the track menu to move songs.
 - Android Auto uses the active account. Sign in on the phone first.
@@ -41,7 +52,7 @@ The existing Android application ID `music.grove` and Keystore alias are retaine
 
 1. Check artwork and open an artist, album and track. Try Load more in Songs. Search for an artist with punctuation.
 2. Star and unstar a test track. Create a test playlist from the track menu, add another track and remove it. Verify changes in the Navidrome web client.
-3. Tap a song to play the loaded tracks. Tap the mini player to expand it. Swipe the large cover left and right to change tracks and down to collapse. Check the mini player progress and background colors. Try seek, shuffle, repeat, queue jumps, moves and removals.
+3. Tap an album track to play from that position. Tap the mini player to expand it. Swipe the large cover left and right to change tracks and down to collapse. Check the mini player progress and background colors. Try seek, shuffle, repeat, queue jumps, moves and removals.
 4. Switch apps and lock the phone. Verify continued playback, notification and lock-screen controls. Check behavior on headphone disconnection.
 5. Play consecutive tracks from a continuous album in order with shuffle off. Check for gaps on the target codec and device. Compare original streams with any server transcoding enabled.
 6. Open Lyrics on a track with synchronized lyrics. Verify highlighting, scrolling and line seeking. Check the fallback on a track without lyrics.

@@ -50,7 +50,10 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
             try {
                 val api = api()
                 val items =
-                    if (parentId == "root") folders.map { folder(it, it) }
+                    if (parentId == "root")
+                        (if (api.store!!.prefs.getBoolean("autoLocal", false)) folders.take(1)
+                            else folders)
+                            .map { folder(it, it) }
                     else {
                         val entries =
                             when (parentId) {

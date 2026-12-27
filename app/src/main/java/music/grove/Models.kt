@@ -14,6 +14,20 @@ data class Entry(
     val sub: String = "",
     val art: String = "",
     val liked: Boolean = false,
+    val artistId: String = "",
+    val albumId: String = "",
+    val album: String = "",
+    val release: String = "",
+    val added: String = "",
+    val played: String = "",
+    val plays: Int = 0,
+    val sourceId: String = "",
+    val sourceTitle: String = "",
+    val sourceArt: String = "",
+    val genres: String = "",
+    val bpm: Int = 0,
+    val rating: Int = 0,
+    val automatic: Boolean = false,
 )
 
 data class Line(val time: Long, val words: String)
@@ -26,3 +40,10 @@ fun clock(ms: Long) =
 
 fun fadeFraction(elapsed: Long, duration: Long) =
     (elapsed.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+
+fun dismissPlayer(progress: Float, velocityDp: Float) =
+    when {
+        velocityDp > 700f -> true
+        velocityDp < -700f -> false
+        else -> progress >= .45f
+    }
