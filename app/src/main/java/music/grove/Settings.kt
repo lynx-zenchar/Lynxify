@@ -1,0 +1,149 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package music.grove
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.Player
+import kotlinx.coroutines.*
+
+@Composable
+fun Settings(api: Api, p: Player, switch: (Account?) -> Unit, close: () -> Unit) {
+    val store = api.store!!
+    val prefs = store.prefs
+    var fade by remember { mutableIntStateOf(prefs.getInt("fade", 0)) }
+    var rate by remember { mutableIntStateOf(prefs.getInt("rate", 0)) }
+    var report by remember { mutableStateOf(prefs.getBoolean("report", false)) }
+    var status by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    val jobs = rememberCoroutineScope()
+    val accounts = remember {
+        Vault(store.context).profiles().filter { it.scope != api.account.scope }
+    }
+    ModalBottomSheet(
+        close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Label("Playback", size = 24)
+            Label("Crossfade")
+            Choices(listOf(0, 2, 4, 6, 8), fade, { if (it == 0) "Off" else "${it}s" }) {
+                fade = it
+                prefs.edit().putInt("fade", it).apply()
+            }
+            Text("Applies in play order. Shuffle and repeat-one skip the fade.", color = Grey)
+            Label("Stream limit · kbps")
+            Choices(listOf(0, 96, 128, 192, 320), rate, { if (it == 0) "Server" else "$it" }) {
+                rate = it
+                prefs.edit().putInt("rate", it).apply()
+            }
+            Text(
+                "Applies to newly queued streams if the server supports transcoding.",
+                color = Grey,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Label("Report plays to Navidrome") }
+                Switch(
+                    report,
+                    {
+                        report = it
+                        prefs.edit().putBoolean("report", it).apply()
+                    },
+                )
+            }
+            Label("Shared server queue", size = 20)
+            Text(
+                "Manual sync replaces the destination queue, including edits from other devices.",
+                color = Grey,
+            )
+            Row {
+                TextButton({ confirm = "Upload" }) { Text("Upload queue") }
+                TextButton({ confirm = "Restore" }) { Text("Restore queue") }
+            }
+            if (status.isNotEmpty()) Text(status)
+            Label("Accounts", size = 20)
+            Text(api.account.label(), color = Grey)
+            accounts.forEach { a -> TextButton({ switch(a) }) { Text("Switch to " + a.label()) } }
+            TextButton({ switch(null) }) { Text("Add account") }
+        }
+    }
+    if (confirm != "")
+        AlertDialog(
+            onDismissRequest = { confirm = "" },
+            title = {
+                Text(
+                    if (confirm == "Upload") "Replace server queue?"
+                    else "Replace this device’s queue?"
+                )
+            },
+            dismissButton = { TextButton({ confirm = "" }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    val upload = confirm == "Upload"
+                    confirm = ""
+                    jobs.launch {
+                        status = "Syncing…"
+                        try {
+                            if (upload) {
+                                val rows = List(p.mediaItemCount) { p.getMediaItemAt(it).entry() }
+                                val index = p.currentMediaItemIndex
+                                val ms = p.currentPosition
+                                if (rows.isEmpty()) {
+                                    status = "Nothing to upload"
+                                    return@launch
+                                }
+                                withContext(Dispatchers.IO) { api.saveQueue(rows, index, ms) }
+                            } else {
+                                val (rows, index, ms) = withContext(Dispatchers.IO) { api.queue() }
+                                if (rows.isEmpty()) {
+                                    status = "Server queue is empty"
+                                    return@launch
+                                }
+                                p.pause()
+                                p.setMediaItems(rows.map { it.media(api) }, index, ms)
+                                p.prepare()
+                            }
+                            status = "Queue synced"
+                        } catch (ex: Exception) {
+                            status = "Could not sync the queue"
+                        }
+                    }
+                }) {
+                    Text(confirm)
+                }
+            },
+        )
+}
+
+fun Account.label() = "${user.ifBlank{"API key"}} · $server"
+
+@Composable
+private fun Choices(
+    items: List<Int>,
+    selected: Int,
+    label: (Int) -> String,
+    change: (Int) -> Unit,
+) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items.forEach { value ->
+            LynxifyButton(
+                { change(value) },
+                fill = if (value == selected) Green else CardColor,
+                ink = if (value == selected) Black else androidx.compose.ui.graphics.Color.White,
+                padding = PaddingValues(14.dp, 10.dp),
+            ) {
+                Text(label(value))
+            }
+        }
+    }
+}

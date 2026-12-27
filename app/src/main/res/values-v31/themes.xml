@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Lynxify" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/lynxify_splash_window</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/lynxify_splash_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/lynxify_icon_background</item>
+    </style>
+</resources>

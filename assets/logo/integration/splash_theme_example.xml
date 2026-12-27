@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lynxify.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/lynxify_splash_window</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/lynxify_splash_icon</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/lynxify_icon_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.Lynxify</item>
+    </style>
+</resources>

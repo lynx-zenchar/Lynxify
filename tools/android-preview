@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+name=lynxify-android
+image=budtmo/docker-android:emulator_14.0
+runner() { docker exec "$name" "$@"; }
+device() { runner adb -e "$@"; }
+case "${1:-start}" in
+    stop) docker stop "$name"; exit ;;
+    logs) device logcat -b crash -d; exit ;;
+    adb) shift; device "$@"; exit ;;
+    start|install|demo) ;;
+    *) echo "Usage: $0 {start|install|demo|stop|logs|adb ...}"; exit 2;;
+esac
+fresh=false
+if ! docker container inspect "$name" >/dev/null 2>&1; then
+    fresh=true
+    docker run -d --name "$name" --device /dev/kvm --shm-size=1g \
+        -p 127.0.0.1:6080:6080 -e WEB_VNC=true -e EMULATOR_DEVICE="Samsung Galaxy S10" \
+        -e EMULATOR_ADDITIONAL_ARGS="-no-snapshot -memory 2048 -cores 2" "$image"
+elif [[ $(docker inspect -f '{{.State.Running}}' "$name") != true ]]; then
+    docker start "$name"
+fi
+echo "Open http://127.0.0.1:6080/ on this computer"
+if [[ ${1:-start} != install ]]; then ./gradlew assembleDebug; fi
+for ((attempt=1;attempt<=90;attempt++)); do
+    if device shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+    sleep 2
+done
+device shell getprop sys.boot_completed | grep -q 1 || { docker logs --tail 20 "$name"; exit 1; }
+if [[ $fresh == true ]]; then
+    device shell 'wm size 720x1520; wm density 300; settings put secure show_ime_with_hard_keyboard 0'
+fi
+docker cp app/build/outputs/apk/debug/app-debug.apk "$name:/tmp/lynxify.apk"
+device install -r /tmp/lynxify.apk
+if [[ ${1:-} == demo ]]; then
+    docker cp tools/mock_navidrome.py "$name:/tmp/mock_navidrome.py"
+    docker cp app/src/main/res/mipmap-xxxhdpi/ic_launcher.png "$name:/tmp/lynxify.png"
+    if ! runner pgrep -f '^python3 /tmp/mock_navidrome.py$' >/dev/null; then
+        docker exec -d "$name" python3 /tmp/mock_navidrome.py
+    fi
+    echo "Silent demo server http://10.0.2.2:4533 — use demo for both fields"
+fi
+device shell am start -n music.grove/.MainActivity
