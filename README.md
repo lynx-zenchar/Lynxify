@@ -4,6 +4,11 @@ I got tired of Spotify, basically (especially after they put videos in the UI) .
 
 Lynxify is a native Android music player for your Navidrome library. It uses Navidrome’s Subsonic API to browse artists and albums, search for songs, and stream music. You can download tracks for offline playback. When your queue runs out, autoplay can suggest more songs. Lynxify ranks them on your device using your listening history and song metadata such as genre, tempo, and release year.
 
+<p align="center">
+  <img width="32%" src="https://github.com/user-attachments/assets/00f79c02-2a02-4947-88bd-cf31e0f3f2f1" />
+  <img width="32%" src="https://github.com/user-attachments/assets/34b92965-794e-4a73-93fe-d6cfcd83a2e8" />
+  <img width="32%" src="https://github.com/user-attachments/assets/6979b38d-d305-4718-b098-42c37ced2c37" />
+</p>
 ## What you need
 
 1. A server running Navidrome that your device can reach, and a valid account.
@@ -47,3 +52,8 @@ The engine is optional and disabled by default in the app. To connect, sign in w
 **Only enable an engine you trust.** Lynxify sends your Navidrome username and password to the engine to obtain a session token. It then sends up to 50 recent song IDs and uses the ranked matches for autoplay. **Personalized learning** optionally shares selections, replays, completions, and enabled skip events.
 
 If the engine is unavailable or you sign in with an API key, autoplay uses on-device, metadata-based recommendations. When online, Lynxify can still fetch songs and metadata from Navidrome. Offline, it can suggest downloaded tracks.
+
+
+
+
+
