@@ -25,7 +25,7 @@
 
 ## Added in 0.4
 
-- Interactive Now Playing card. The cover and track information follow the drag toward the mini player. A 45% pull or a downward fling above 700 dp/s dismisses it. Queue and lyrics scrolling remain independent. Artist names in the player and song rows open the artist page.
+- Interactive Now Playing card. The cover and track information follow the drag toward the mini player. A 45% pull or a downward fling above 700 dp/s dismisses it. Queue and lyrics scrolling remain independent. Artist names in the full-screen player and album header open the artist page. Tapping the artist name in a song row plays the song, including in search results.
 - Profile drawer with device photo override, server avatar and initials fallback. Includes playback, EQ, download management and an unmetered transfer option, an Android Auto downloads-only menu, server and sync management, history, version and sign-out.
 - Android audio-session equalizer on each playback deck. Hardware and Android audio effects determine the available frequencies, bass boost and loudness controls. Includes vertical bands, preamp, reset, built-in curves and named presets saved per account.
 - Eight Home shortcuts. Favorites and Playlists are fixed. Six other positions rank recent play sources by frequency and recency, then use server recommendations and navigation links. Playlist context starts accumulating with this version.

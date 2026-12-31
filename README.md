@@ -36,6 +36,20 @@ Tap a search result or individual library song to start continuous play. Albums 
 
 Open **Avatar → Autoplay & Discovery** to adjust discovery, spacing, feedback and offline recommendations. Lynxify ranks metadata locally. The initial scan needs a connection to Navidrome unless using downloads. No extra Docker setup is needed.
 
+### Optional audio similarity
+
+With Tailscale connected, open **Avatar → Autoplay & Discovery → Audio similarity**. Check that `http://100.93.6.100:8765` is your trusted engine or enter a trusted HTTPS origin. Tap **Enable audio similarity**. This choice is per account and off by default. The app sends the Navidrome username and password to the engine for a session, then sends up to 50 recent song IDs. API-key profiles use local recommendations. Disable the feature in the same panel to stop new requests.
+
+Autoplay requests rankings in parallel with library discovery. A missing history track triggers one retry using only the current song. The entire engine request has a five-second budget. Valid matches get priority within the existing spacing, exclusion and exploration rules. Local metadata fills gaps. For offline playback the app uses available downloads when enabled.
+
+To check playback, start an analyzed song with repeat and shuffle off and no manual songs left. Inspect the automatic tail, add a manual song and confirm it plays first. Repeat with the engine unreachable, then offline with downloads. Verify that repeat or shuffle removes only the automatic tail.
+
+### Personalized learning
+
+After enabling audio similarity, turn on **Personalized learning** for this account to share new manual selections, replays, completions and enabled skips with the engine. The app buffers up to 250 events offline and retries while the playback service runs. Turning off learning discards unsent events and stops using the stored profile here. Favorites, ratings and local metadata remain available.
+
+**Erase server listening history** removes this account’s stored engine events on confirmation. Disable learning on other devices first to avoid uploads from their offline queues. The separate local reset clears device feedback. Neither action edits Navidrome favorites.
+
 ## Lynxify 0.4
 
 The existing Android application ID `music.grove` and Keystore alias are retained for upgrades from Grove. Install over the existing app with the same signing key. The launcher displays Lynxify.

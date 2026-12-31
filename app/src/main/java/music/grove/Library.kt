@@ -177,7 +177,11 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
                 runCatching { withContext(Dispatchers.IO) { api.artistFor(e) } }.getOrNull()
             if (target != null) {
                 expanded = false
-                open(target)
+                val previous = path.getOrNull(path.lastIndex - 1)
+                if (e.kind == Album && previous?.kind == Artist && previous.id == target.id) {
+                    path = path.dropLast(1)
+                    offset = 0
+                } else open(target)
             } else toast("Artist not found in this library")
         }
     }
@@ -518,12 +522,16 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Label(
-                                        if (page.kind == Album) page.caption()
-                                        else page.sub.ifBlank { "${rows.size} albums" },
-                                        Color.White,
-                                        15,
-                                    )
+                                    if (page.kind == Album) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (page.release.isNotBlank())
+                                                Label(page.release, Color.White, 15)
+                                            if (page.sub.isNotBlank()) {
+                                                if (page.release.isNotBlank()) Label(" · ", size = 15)
+                                                ArtistLink(page, 15) { goArtist(page) }
+                                            }
+                                        }
+                                    } else Label(page.sub.ifBlank { "${rows.size} albums" }, size = 15)
                                     if (rows.firstOrNull()?.kind == Song)
                                         Label("${rows.size} tracks", Grey, 13)
                                 }
@@ -729,7 +737,7 @@ fun Library(api: Api, p: Player, switch: (Account?) -> Unit, logout: () -> Unit)
                                     if (e.kind == Song && e.id == now?.id) Green else Color.White,
                                 )
                                 if (e.kind == Song && e.sub.isNotBlank())
-                                    ArtistLink(e) { goArtist(e) }
+                                    Box(Modifier.padding(vertical = 5.dp)) { Label(e.sub, Grey, 14) }
                                 else Label(e.caption(), Grey, 13)
                             }
                             if (e.kind != Playlist) Favorite(liked(e)) { toggle(e) }

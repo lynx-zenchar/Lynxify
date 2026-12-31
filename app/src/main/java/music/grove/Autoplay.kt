@@ -59,6 +59,16 @@ fun Player.tailStart(): Int {
     return i
 }
 
+internal fun canAutoplay(
+    enabled: Boolean,
+    repeatMode: Int,
+    shuffle: Boolean,
+    online: Boolean,
+    downloads: Boolean,
+    manualRemaining: Int,
+) = enabled && repeatMode == Player.REPEAT_MODE_OFF && !shuffle &&
+    (online || downloads) && manualRemaining == 0
+
 class Autoplay(private val api: Api) {
     private val store = api.store!!
     private val prefs = store.prefs
@@ -70,16 +80,21 @@ class Autoplay(private val api: Api) {
     private var lastDuration = 0L
     private var lastNetworkCheck = 0L
     private var online = true
-    private var index: Pair<List<Entry>, RecommendationProvider>? = null
+    private val audio = AudioEngine(api.account)
+    private val learning = Feedback(prefs, audio)
+    private var completed = false
+    private var pendingStart: String? = null
+    private var index: Pair<List<Entry>, MetadataProvider>? = null
 
     @Synchronized
-    private fun engineFor(songs: List<Entry>): RecommendationProvider {
+    private fun engineFor(songs: List<Entry>): MetadataProvider {
         index?.let { if (it.first === songs) return it.second }
         return MetadataProvider(songs).also { index = songs to it }
     }
 
     fun close() {
         job?.cancel()
+        learning.cancel()
     }
 
     private fun learn(song: Entry, delta: Int) {
@@ -87,16 +102,41 @@ class Autoplay(private val api: Api) {
         prefs.edit().putInt(key, (prefs.getInt(key, 0) + delta).coerceIn(-5, 5)).apply()
     }
 
-    fun transition(p: Player, elapsed: Long) {
+    fun progress(p: Player, elapsed: Long) {
+        val song = recent.lastOrNull() ?: return
+        if (p.duration > 0) lastDuration = p.duration
+        pendingStart?.let { learning.add(song, it) }
+        pendingStart = null
+        if (!completed && playbackOutcome(elapsed, lastDuration, false) == "complete") {
+            learning.add(song, "complete")
+            completed = true
+        }
+    }
+
+    fun transition(p: Player, elapsed: Long, reason: Int? = null) {
         val song = p.currentMediaItem?.entry()
         val old = recent.lastOrNull()
+        val selected = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK ||
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
         if (old != null && song != null && elapsed > 0) {
+            if (!completed) {
+                playbackOutcome(elapsed, lastDuration, selected && prefs.getBoolean("learn", true))
+                    ?.let { learning.add(old, it) }
+            }
             when {
                 lastDuration > 0 && elapsed >= lastDuration / 2 -> learn(old, 2)
                 !prefs.getBoolean("learn", true) -> Unit
                 elapsed < 10000 -> learn(old, -3)
                 elapsed < lastDuration / 4 -> learn(old, -1)
             }
+        }
+        completed = false
+        pendingStart = when {
+            song == null || reason == null -> null
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "replay"
+            selected && recent.any { it.id == song.id } -> "replay"
+            selected && !song.automatic -> "select"
+            else -> null
         }
         if (song != null) {
             prefs.edit().remove("omit").apply()
@@ -109,16 +149,17 @@ class Autoplay(private val api: Api) {
     }
 
     fun update(p: Player, scope: CoroutineScope, now: Long) {
-        if (p.mediaItemCount == 0) {
-            signature = null
-            close()
-            return
-        }
-        if (p.duration > 0) lastDuration = p.duration
         if (now - lastNetworkCheck > 2000) {
             online = network?.activeNetwork != null
             lastNetworkCheck = now
         }
+        learning.update(scope, now, online)
+        if (p.mediaItemCount == 0) {
+            signature = null
+            job?.cancel()
+            return
+        }
+        if (p.duration > 0) lastDuration = p.duration
         val stamp = prefs.getLong("refresh", 0)
         val state =
             listOf(
@@ -132,7 +173,7 @@ class Autoplay(private val api: Api) {
         if (signature == state && (retry == 0L || now < retry)) return
         signature = state
         retry = 0
-        close()
+        job?.cancel()
         // Bound the played radio history without trimming explicit queue entries.
         val expired = p.currentMediaItemIndex - 51
         if (expired >= 0 && p.getMediaItemAt(expired).entry().automatic) {
@@ -141,16 +182,11 @@ class Autoplay(private val api: Api) {
         }
         val start = p.tailStart()
         val end = p.mediaItemCount
-        if (
-            !prefs.getBoolean("continuous", true) ||
-                p.repeatMode != Player.REPEAT_MODE_OFF ||
-                p.shuffleModeEnabled ||
-                (!online && !prefs.getBoolean("offlinePicks", true))
+        if (!canAutoplay(
+                prefs.getBoolean("continuous", true), p.repeatMode, p.shuffleModeEnabled,
+                online, prefs.getBoolean("offlinePicks", true), start - p.currentMediaItemIndex - 1,
+            )
         ) {
-            if (start < end) p.removeMediaItems(start, end)
-            return
-        }
-        if (start > p.currentMediaItemIndex + 1) {
             if (start < end) p.removeMediaItems(start, end)
             return
         }
@@ -161,6 +197,11 @@ class Autoplay(private val api: Api) {
                 try {
                     val picks =
                         withContext(Dispatchers.IO) {
+                            val origin = prefs.getString("audioEngine", null)
+                            val ranking = async {
+                                audio.ranked(origin.takeIf { connected }, history,
+                                    prefs.getBoolean("personalized", false))
+                            }
                             val remote =
                                 if (connected) runCatching { api.discoverySongs() }.getOrNull()
                                 else null
@@ -172,7 +213,10 @@ class Autoplay(private val api: Api) {
                                             store.file(it.id).isFile
                                         }
                                     else emptyList()
-                            val engine = engineFor(songs)
+                            if (remote == null) ranking.cancel()
+                            val engine = engineFor(songs).withAudioRanking(
+                                if (remote == null) emptyList() else ranking.await()
+                            )
                             ensureActive()
                             val options =
                                 Preferences(
@@ -195,6 +239,7 @@ class Autoplay(private val api: Api) {
                         }
                     if (
                         signature != state ||
+                            prefs.getLong("refresh", 0) != stamp ||
                             p.mediaItemCount != end ||
                             p.repeatMode != state[2] ||
                             p.shuffleModeEnabled != state[3] ||

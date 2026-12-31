@@ -260,16 +260,19 @@ fun FullPlayer(
                             translationY = down
                         }
                 ) {
-                    val duration = p.duration.coerceAtLeast(1)
+                    val duration = p.duration.takeIf { it > 0 } ?: now.durationMs.coerceAtLeast(1)
+                    val canSeek =
+                        duration > 1 && p.isCurrentMediaItemSeekable &&
+                            p.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     LynxifySeek(
                         drag ?: position.toFloat(),
                         { drag = it },
                         valueRange = 0f..duration.toFloat(),
-                        enabled = duration > 1,
+                        enabled = canSeek,
                         onValueChangeFinished = {
                             drag?.let {
-                                position = it.toLong()
-                                p.seekTo(position)
+                                if (canSeek) p.seekTo(it.toLong())
+                                position = p.currentPosition
                             }
                             drag = null
                         },

@@ -15,6 +15,18 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
     val executor = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
     private val folders = listOf("Downloads", "Favorites", "Playlists", "Recent", "Albums")
 
+    override fun onConnect(
+        session: MediaSession,
+        controller: ControllerInfo,
+    ): MediaSession.ConnectionResult {
+        val allowed =
+            controller.uid == android.os.Process.myUid() ||
+                controller.isTrusted ||
+                controller.packageName == "com.google.android.projection.gearhead"
+        return if (allowed) super.onConnect(session, controller)
+        else MediaSession.ConnectionResult.reject()
+    }
+
     private fun folder(id: String, title: String) =
         MediaItem.Builder()
             .setMediaId(id)
@@ -27,10 +39,18 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
             )
             .build()
 
-    private fun api(): Api {
-        val a = checkNotNull(Vault(context).read())
+    private fun api(): Api? {
+        val a = Vault(context).read() ?: return null
         return Api(a, store = Store(context, a.scope))
     }
+
+    private fun <T : Any> signedOut(): LibraryResult<T> =
+        LibraryResult.ofError<T>(
+            SessionError(
+                SessionError.ERROR_SESSION_AUTHENTICATION_EXPIRED,
+                "Sign in to Lynxify on your phone.",
+            )
+        )
 
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
@@ -48,7 +68,7 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
     ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
         executor.submit<LibraryResult<ImmutableList<MediaItem>>> {
             try {
-                val api = api()
+                val api = api() ?: return@submit signedOut()
                 val items =
                     if (parentId == "root")
                         (if (api.store!!.prefs.getBoolean("autoLocal", false)) folders.take(1)
@@ -101,7 +121,7 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
                             mediaId.substringBefore(":") in listOf("Album", "Artist", "Playlist")
                     )
                         folder(mediaId, mediaId)
-                    else resolve(api(), mediaId)
+                    else resolve(api() ?: return@submit signedOut(), mediaId)
                 LibraryResult.ofItem(item, null)
             } catch (e: Exception) {
                 LibraryResult.ofError(SessionError.ERROR_IO)
@@ -135,7 +155,7 @@ class Car(private val context: Context) : MediaLibrarySession.Callback {
         )
             return Futures.immediateFuture(mediaItems)
         return executor.submit<List<MediaItem>> {
-            val api = api()
+            val api = api() ?: return@submit emptyList()
             mediaItems.flatMap { item ->
                 val query = item.requestMetadata.searchQuery
                 if (query == null) listOf(resolve(api, item.mediaId))

@@ -10,6 +10,8 @@ import androidx.media3.datasource.cache.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.*
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import kotlinx.coroutines.*
@@ -75,6 +77,7 @@ class Playback : MediaLibraryService(), Player.Listener {
     private var listened = 0L
     private var recorded = false
     private var loggedOrigin = false
+    private var transitionReason: Int? = null
     private var radio: Autoplay? = null
     private var switching = false
     private val accounts =
@@ -84,7 +87,13 @@ class Playback : MediaLibraryService(), Player.Listener {
 
     private fun buildPlayer(focus: Boolean) =
         ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    factory,
+                    // Build a frame index for MP3 streams without a reliable seek table.
+                    DefaultExtractorsFactory().setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING),
+                )
+            )
             .setAudioAttributes(AudioAttributes.DEFAULT, focus)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -136,6 +145,7 @@ class Playback : MediaLibraryService(), Player.Listener {
                         }
                     }
                     listened += (now - last).coerceAtMost(250)
+                    radio?.progress(player, listened)
                     if (
                         !recorded &&
                             player.duration > 0 &&
@@ -177,6 +187,10 @@ class Playback : MediaLibraryService(), Player.Listener {
         if (active?.account?.scope == a?.scope) return
         save(true)
         switching = true
+        transitionReason = null
+        listened = 0
+        recorded = false
+        loggedOrigin = false
         radio?.close()
         radio = null
         cancelOverlap()
@@ -218,10 +232,15 @@ class Playback : MediaLibraryService(), Player.Listener {
             .apply()
     }
 
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (!switching) transitionReason = reason
+    }
+
     override fun onEvents(p: Player, events: Player.Events) {
         if (p !== player || switching) return
         if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-            radio?.transition(p, listened)
+            radio?.transition(p, listened, transitionReason)
+            transitionReason = null
             listened = 0
             recorded = false
             loggedOrigin = false
@@ -309,14 +328,9 @@ class Playback : MediaLibraryService(), Player.Listener {
         save(false)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
-        if (
-            controllerInfo.uid == android.os.Process.myUid() ||
-                controllerInfo.isTrusted ||
-                controllerInfo.packageName == "com.google.android.projection.gearhead"
-        )
-            session
-        else null
+    // Media3 binds legacy browsers with a placeholder identity. Car.onConnect checks the caller.
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession =
+        session
 
     override fun onDestroy() {
         getSharedPreferences("session", 0).unregisterOnSharedPreferenceChangeListener(accounts)

@@ -87,6 +87,7 @@ fun JSONObject.entries(kind: Kind, key: String = kind.name.lowercase()) =
                     .joinToString(";"),
             bpm = it.optInt("bpm"),
             rating = it.optInt("userRating"),
+            durationMs = it.optInt("duration").coerceAtLeast(0) * 1000L,
         )
     }
 

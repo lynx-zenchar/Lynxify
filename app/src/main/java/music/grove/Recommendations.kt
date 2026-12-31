@@ -100,11 +100,27 @@ class MetadataProvider(songs: List<Entry>, private val random: Random = Random.D
         return sum / weight
     }
 
+    fun withAudioRanking(ids: List<String>): RecommendationProvider {
+        if (ids.isEmpty()) return this
+        val positions = ids.withIndex().associate { it.value to it.index }
+        return RecommendationProvider { history, excluded, feedback, options ->
+            select(history, excluded, feedback, options, positions)
+        }
+    }
+
     override fun suggest(
         history: List<Entry>,
         excluded: Set<String>,
         feedback: Map<String, Int>,
         options: Preferences,
+    ) = select(history, excluded, feedback, options, emptyMap())
+
+    private fun select(
+        history: List<Entry>,
+        excluded: Set<String>,
+        feedback: Map<String, Int>,
+        options: Preferences,
+        positions: Map<String, Int>,
     ): List<Entry> {
         val recent = history.takeLast(50).map { byId[it.id] ?: Features(it) }.toMutableList()
         val seeds = recent.takeLast(3).reversed()
@@ -118,6 +134,10 @@ class MetadataProvider(songs: List<Entry>, private val random: Random = Random.D
                     seeds.indices.sumOf { i ->
                         weights[i] * similarity(seeds[i], candidate, f, options.favorites)
                     } / total - .08 * maxOf(0, -f)
+                }
+                .let { local ->
+                    if (positions.isEmpty()) local
+                    else local.sortedBy { positions[it.song.id] ?: Int.MAX_VALUE }
                 }
         val result = mutableListOf<Entry>()
         repeat(5) {

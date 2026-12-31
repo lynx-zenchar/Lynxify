@@ -28,6 +28,7 @@ data class Entry(
     val bpm: Int = 0,
     val rating: Int = 0,
     val automatic: Boolean = false,
+    val durationMs: Long = 0,
 )
 
 data class Line(val time: Long, val words: String)

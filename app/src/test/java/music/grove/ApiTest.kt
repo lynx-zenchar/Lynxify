@@ -6,6 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ApiTest {
+    @Test
+    fun streamDurationSurvivesQueueRestore() {
+        val songs =
+            org.json.JSONObject("""{"song":[{"id":"1","duration":188},{"id":"2"}]}""")
+                .entries(Kind.Song)
+        assertEquals(188000L, songs.first().durationMs)
+        assertEquals(0L, songs.last().durationMs)
+        assertEquals(songs, decode(songs.encode()))
+        val legacy = songs.first().json()
+        legacy.remove(20)
+        assertEquals(0L, legacy.track().durationMs)
+    }
+
     private val account = Account("https://music.example.org/nav/", "", "test-key")
 
     private fun fake(json: String, a: Account = account, verify: (HttpUrl) -> Unit = {}): Api {

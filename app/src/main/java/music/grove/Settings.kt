@@ -60,6 +60,7 @@ fun Settings(section: String, api: Api, p: Player, switch: (Account?) -> Unit, c
                             )
                         }
                     }
+                    AudioEngineSettings(api)
                     var level by remember { mutableIntStateOf(prefs.getInt("explore", 15)) }
                     Text("Discovery · $level%")
                     Slider(
@@ -81,9 +82,9 @@ fun Settings(section: String, api: Api, p: Player, switch: (Account?) -> Unit, c
                             .filter { it.startsWith("taste.") }
                             .forEach { edit.remove(it) }
                         edit.remove("omit").putLong("refresh", System.nanoTime()).apply()
-                        status = "Recommendation feedback cleared"
+                        status = "Local recommendation feedback cleared"
                     }) {
-                        Text("Reset recommendation history")
+                        Text("Reset local recommendation history")
                     }
                     if (status.isNotEmpty()) Text(status)
                 }
@@ -250,6 +251,79 @@ private fun Choices(
             ) {
                 Text(label(value))
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioEngineSettings(api: Api) {
+    val prefs = api.store!!.prefs
+    var saved by remember(api.account.scope) { mutableStateOf(prefs.getString("audioEngine", null)) }
+    var address by remember(api.account.scope) { mutableStateOf(saved ?: TAILSCALE_ENGINE) }
+    val origin = engineOrigin(address)
+    Label("Audio similarity", size = 18)
+    if (api.account.user.isBlank()) {
+        Text("Audio similarity requires a Navidrome username and password.")
+        return
+    }
+    var personal by remember(api.account.scope) { mutableStateOf(prefs.getBoolean("personalized", false)) }
+    var resetting by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    val jobs = rememberCoroutineScope()
+    fun personalize(value: Boolean) {
+        personal = value
+        prefs.edit().putBoolean("personalized", value).remove("pendingFeedback")
+            .putLong("refresh", System.nanoTime()).apply()
+    }
+    fun save(value: String?) {
+        if (value == null) personalize(false)
+        prefs.edit().putString("audioEngine", value).putLong("refresh", System.nanoTime()).apply()
+        saved = value
+    }
+    if (saved != null) {
+        Text("Enabled · $saved\nUses local recommendations when unavailable.")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Personalized learning", Modifier.weight(1f))
+            Switch(personal, { personalize(it) }, enabled = !resetting)
+        }
+        Text("Send selections, replays, completions and enabled skips to this engine. Turning this off discards unsent events and stops using the server profile on this device.")
+        TextButton(onClick = { confirmReset = true }, enabled = !resetting) {
+            Text("Erase server listening history")
+        }
+        if (result.isNotBlank()) Text(result)
+        if (confirmReset) AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Erase listening history?") },
+            text = { Text("Deletes this account’s engine feedback across devices and turns off learning here. Navidrome favorites stay unchanged.") },
+            dismissButton = { TextButton({ confirmReset = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    confirmReset = false
+                    personalize(false)
+                    resetting = true
+                    val origin = saved!!
+                    jobs.launch {
+                        result = if (AudioEngine(api.account).resetFeedback(origin))
+                            "Server history erased" else "Could not erase server history. Retry when connected."
+                        resetting = false
+                    }
+                }) { Text("Erase") }
+            },
+        )
+        OutlinedButton(onClick = { save(null) }, enabled = !resetting) { Text("Disable audio similarity") }
+    } else {
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it },
+            label = { Text("Engine URL") },
+            singleLine = true,
+            isError = origin == null,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Use the default address with Tailscale connected or a trusted HTTPS origin. Enabling sends your Navidrome username, password and recent song IDs to this server.")
+        OutlinedButton(enabled = origin != null, onClick = { save(origin) }) {
+            Text("Enable audio similarity")
         }
     }
 }

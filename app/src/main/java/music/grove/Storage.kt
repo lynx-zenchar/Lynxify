@@ -31,6 +31,7 @@ fun Entry.json() =
             bpm,
             rating,
             automatic,
+            durationMs,
         )
     )
 
@@ -56,6 +57,7 @@ fun JSONArray.track() =
         optInt(17),
         optInt(18),
         optBoolean(19),
+        optLong(20),
     )
 
 fun List<Entry>.encode() = JSONArray(map { it.json() }).toString()
