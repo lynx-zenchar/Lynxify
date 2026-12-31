@@ -36,6 +36,8 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`. Copy it to your devic
 
 Open Lynxify and enter your Navidrome server URL, including any reverse proxy prefix, such as `https://music.example.org/navidrome`. Omit `/rest` and `/app`. Sign in with your username and password or, over HTTPS, an API key.
 
+If you see `grove` as the directory name containing the source code, that's because that was the initial name of the app. 
+
 ## Connect to the Lynxify recommendation engine
 
 The [Lynxify recommendation engine](https://github.com/lynx-zenchar/lynxify-recommendation-engine) lives in a separate repository. It uses an embedding-based hybrid similarity algorithm to recommend the next song. To use it, set up and host the engine on the same server as your Navidrome instance.
